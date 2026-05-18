@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Smart Health Monitoring</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            background: #0f172a;
+            color: white;
+            padding: 20px;
+        }
+        h1 {
+            text-align: center;
+            color: #f43f5e;
+            margin-bottom: 10px;
+            font-size: 24px;
+        }
+        .status-bar {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+        .status-dot {
+            display: inline-block;
+            width: 12px; height: 12px;
+            border-radius: 50%;
+            background: #ef4444;
+            margin-right: 6px;
+            vertical-align: middle;
+        }
+        .status-dot.connected { background: #22c55e; }
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 16px;
+            margin-bottom: 24px;
+        }
+        .card {
+            background: #1e293b;
+            border-radius: 16px;
+            padding: 24px;
+            text-align: center;
+            border: 1px solid #334155;
+            transition: border-color 0.3s;
+        }
+        .card .icon { font-size: 40px; margin-bottom: 10px; }
+        .card .value {
+            font-size: 42px;
+            font-weight: bold;
+            color: #f43f5e;
+        }
+        .card .unit { font-size: 16px; color: #94a3b8; }
+        .card .label { font-size: 14px; color: #64748b; margin-top: 6px; }
+        .card.warning .value { color: #f97316; }
+        .card.warning { border-color: #f97316; }
+        .card.danger  .value { color: #ef4444; }
+        .card.danger  { border-color: #ef4444; }
+        .buzzer-section {
+            background: #1e293b;
+            border-radius: 16px;
+            padding: 24px;
+            text-align: center;
+            margin-bottom: 24px;
+            border: 1px solid #334155;
+        }
+        .buzzer-section h2 { margin-bottom: 16px; color: #94a3b8; }
+        .buzzer-status {
+            font-size: 24px;
+            font-weight: bold;
+            padding: 12px 40px;
+            border-radius: 30px;
+            display: inline-block;
+            transition: all 0.3s;
+        }
+        .buzzer-on  { background: #ef4444; color: white; animation: pulse 1s infinite; }
+        .buzzer-off { background: #22c55e; color: white; }
+        @keyframes pulse {
+            0%   { opacity: 1; transform: scale(1); }
+            50%  { opacity: 0.7; transform: scale(1.03); }
+            100% { opacity: 1; transform: scale(1); }
+        }
+        .chart-container {
+            background: #1e293b;
+            border-radius: 16px;
+            padding: 20px;
+            border: 1px solid #334155;
+        }
+        .last-update {
+            text-align: center;
+            color: #475569;
+            font-size: 12px;
+            margin-top: 12px;
+        }
+    </style>
+</head>
+<body>
+
+<h1>❤️ Smart Health Monitoring</h1>
+
+<div class="status-bar">
+    <span class="status-dot" id="dot"></span>
+    <span id="conn-status">Disconnected</span>
+</div>
+
+<div class="grid">
+    <div class="card" id="card-temp">
+        <div class="icon">🌡️</div>
+        <div class="value" id="temp">--</div>
+        <div class="unit">°C</div>
+        <div class="label">Suhu Tubuh</div>
+    </div>
+    <div class="card" id="card-bpm">
+        <div class="icon">💓</div>
+        <div class="value" id="bpm">--</div>
+        <div class="unit">BPM</div>
+        <div class="label">Detak Jantung</div>
+    </div>
+    <div class="card" id="card-motion">
+        <div class="icon">🏃</div>
+        <div class="value" id="motion">--</div>
+        <div class="unit">g</div>
+        <div class="label">Aktivitas Gerak</div>
+    </div>
+</div>
+
+<div class="buzzer-section">
+    <h2>🔔 Status Buzzer</h2>
+    <div id="buzzer-status" class="buzzer-status buzzer-off">Normal ✅</div>
+    <p style="margin-top:12px;color:#64748b;font-size:13px">
+        Buzzer aktif otomatis jika suhu &gt; 37.5°C atau BPM &gt; 100
+    </p>
+</div>
+
+<div class="chart-container">
+    <canvas id="chart"></canvas>
+</div>
+
+<div class="last-update" id="last-update">Menunggu data...</div>
+
+<script>
+// ===== CHART SETUP =====
+const chartData = {
+    labels: [],
+    datasets: [
+        { label: 'Suhu (°C)',  data: [], borderColor: '#f97316', tension: 0.4, fill: false },
+        { label: 'BPM',        data: [], borderColor: '#f43f5e', tension: 0.4, fill: false },
+        { label: 'Gerak (g)',  data: [], borderColor: '#38bdf8', tension: 0.4, fill: false }
+    ]
+};
+
+const chart = new Chart(document.getElementById('chart'), {
+    type: 'line',
+    data: chartData,
+    options: {
+        responsive: true,
+        animation: { duration: 300 },
+        scales: {
+            y: { ticks: { color: 'white' }, grid: { color: '#334155' } },
+            x: { ticks: { color: 'white' }, grid: { color: '#334155' } }
+        },
+        plugins: { legend: { labels: { color: 'white' } } }
+    }
+});
+
+// ===== HELPER: safe number =====
+// FIX: cegah error jika nilai null/undefined/NaN
+function safeNum(val, decimals = 1) {
+    if (val === null || val === undefined || isNaN(val)) return '--';
+    return Number(val).toFixed(decimals);
+}
+
+// ===== UPDATE WARNA CARD =====
+function updateCardColor(cardId, value, warnThreshold, dangerThreshold) {
+    const card = document.getElementById(cardId);
+    // FIX: reset dulu sebelum tambah class baru
+    card.className = 'card';
+    if (value !== null && value !== undefined && !isNaN(value)) {
+        if (value >= dangerThreshold)       card.classList.add('danger');
+        else if (value >= warnThreshold)    card.classList.add('warning');
+    }
+}
+
+// ===== FETCH DATA =====
+async function fetchData() {
+    try {
+        const res = await fetch('/data');
+
+        // FIX: cek response ok sebelum parse
+        if (!res.ok) throw new Error('Response not OK: ' + res.status);
+
+        const d = await res.json();
+
+        // FIX: validasi semua field ada sebelum dipakai
+        const temp   = (d.temperature !== undefined) ? d.temperature : null;
+        const bpm    = (d.bpm !== undefined)         ? d.bpm         : null;
+        const motion = (d.motion !== undefined)      ? d.motion      : null;
+        const buzzer = d.buzzer || 'OFF';
+
+        // Update kartu nilai
+        document.getElementById('temp').innerText   = safeNum(temp, 1);
+        document.getElementById('bpm').innerText    = bpm !== null ? bpm : '--';
+        document.getElementById('motion').innerText = safeNum(motion, 2);
+
+        // Update warna kartu
+        updateCardColor('card-temp',   temp,   37.5, 38.5);
+        updateCardColor('card-bpm',    bpm,    100,  120);
+        updateCardColor('card-motion', motion, 1.5,  2.5);
+
+        // Update status buzzer
+        const buzzerEl = document.getElementById('buzzer-status');
+        if (buzzer === 'ON') {
+            buzzerEl.className = 'buzzer-status buzzer-on';
+            buzzerEl.innerText = (temp !== null && temp > 37.5)
+                ? '⚠️ DEMAM!'
+                : '⚠️ BPM TINGGI!';
+        } else {
+            buzzerEl.className = 'buzzer-status buzzer-off';
+            buzzerEl.innerText = 'Normal ✅';
+        }
+
+        // Update status koneksi
+        document.getElementById('dot').className        = 'status-dot connected';
+        document.getElementById('conn-status').innerText = 'Connected';
+
+        // Update chart
+        const time = new Date().toLocaleTimeString();
+        chartData.labels.push(time);
+        chartData.datasets[0].data.push(temp);
+        chartData.datasets[1].data.push(bpm);
+        chartData.datasets[2].data.push(motion);
+
+        // Batasi data chart maksimal 20 titik
+        if (chartData.labels.length > 20) {
+            chartData.labels.shift();
+            chartData.datasets.forEach(ds => ds.data.shift());
+        }
+        chart.update();
+
+        // Update timestamp
+        document.getElementById('last-update').innerText =
+            'Last update: ' + new Date().toLocaleTimeString();
+
+    } catch (e) {
+        // FIX: tangkap error fetch dan tampilkan disconnected
+        document.getElementById('dot').className        = 'status-dot';
+        document.getElementById('conn-status').innerText = 'Disconnected';
+        document.getElementById('last-update').innerText = 'Gagal mengambil data...';
+        console.error('Fetch error:', e);
+    }
+}
+
+// Ambil data setiap 2 detik
+setInterval(fetchData, 2000);
+
+// Langsung fetch saat halaman dibuka
+fetchData();
+</script>
+
+</body>
+</html>
